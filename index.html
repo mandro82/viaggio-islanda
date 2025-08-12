@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Viaggio in Islanda</title>
+  <style>
+    :root{
+      --bg:#071627;
+      --card:#0b1220;
+      --accent:#60a5fa;
+      --muted:#9ca3af;
+      --glass: rgba(255,255,255,0.03);
+      --radius:12px;
+    }
+    *{box-sizing:border-box}
+    body{
+      margin:0;padding:20px;font-family:Inter,system-ui,Segoe UI,Roboto,Arial;
+      background:linear-gradient(180deg,#041426 0%, #072034 100%); color:#e6eef8;
+    }
+    header{display:flex;gap:16px;align-items:center;margin-bottom:14px}
+    .logo{width:56px;height:56px;border-radius:10px;background:linear-gradient(135deg,var(--accent),#3b82f6);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:18px}
+    h1{margin:0;font-size:22px}
+    p.lead{margin:0;color:var(--muted);font-size:13px}
+
+    .toolbar{display:flex;gap:10px;align-items:center;margin:12px 0 18px 0;flex-wrap:wrap}
+    .search{padding:8px 10px;border-radius:10px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:inherit;min-width:220px}
+
+    .container{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}
+
+    .day-card{background:linear-gradient(180deg,var(--card), rgba(11,18,32,0.55));padding:12px;border-radius:var(--radius);cursor:pointer;border:1px solid rgba(255,255,255,0.03);transition:transform .12s}
+    .day-card:hover{transform:translateY(-6px)}
+    .day-header{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+    .date{font-weight:700}
+    .loc{color:var(--muted);font-size:13px;margin-top:6px}
+    .badge-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+    .badge{background:var(--glass);padding:6px 10px;border-radius:999px;font-size:13px;color:var(--muted)}
+
+    .details{display:none;margin-top:12px;border-top:1px dashed rgba(255,255,255,0.03);padding-top:10px}
+    .details.show{display:block}
+    table{width:100%;border-collapse:collapse;font-size:13px}
+    th,td{padding:6px 8px;text-align:left;border-bottom:1px dashed rgba(255,255,255,0.03)}
+    th{font-size:12px;color:var(--muted)}
+    td a{color:var(--accent)}
+    .small{font-size:13px;color:var(--muted)}
+    footer{margin-top:18px;color:var(--muted);font-size:13px}
+    @media (max-width:520px){body{padding:12px}h1{font-size:18px}}
+  </style>
+</head>
+<body>
+  <header>
+    <div class="logo">VI</div>
+    <div>
+      <h1>Viaggio in Islanda</h1>
+      <p class="lead">Itinerario interattivo — clicca sui box per aprire i dettagli</p>
+    </div>
+  </header>
+
+  <div class="toolbar">
+    <input id="search" class="search" placeholder="Cerca per data, location, attività..." />
+    <div id="status" class="small">Caricamento dati...</div>
+  </div>
+
+  <main>
+    <div id="grid" class="container" aria-live="polite"></div>
+  </main>
+
+  <footer>
+    <div class="small">Assicurati che il foglio sia pubblico — se i dati non appaiono verifica le impostazioni del link.</div>
+  </footer>
+
+<script>
+/* --- CONFIG: qui il link CSV che mi hai passato --- */
+const PUB_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vQclO5vkPO7ewLkZQs2edVcwyLHDXkP-pxTJinrq_cNPv-DMkmEoriTLjst-E8PzXu53HDliWgTj78F/pub?gid=1603770935&single=true&output=csv";
+/* ------------------------------------------------- */
+
+const statusEl = document.getElementById('status');
+const grid = document.getElementById('grid');
+const searchInput = document.getElementById('search');
+
+async function fetchCsv(url){
+  statusEl.textContent = "Scaricamento...";
+  const res = await fetch(url);
+  if(!res.ok) throw new Error("Errore fetch: " + res.status);
+  const txt = await res.text();
+  return txt;
+}
+
+function parseCSV(csv){
+  // più tollerante: rimuove \r e mantiene righe vuote sufficienti
+  const lines = csv.replace(/\r/g,'').split('\n');
+  if(lines.length === 0) return [];
+  // estrai intestazioni con trim
+  const hdrLine = lines.shift();
+  const headers = splitCsvLine(hdrLine).map(h => h.trim());
+  const rows = [];
+  for(const line of lines){
+    if(line.trim() === '') continue;
+    const parts = splitCsvLine(line);
+    const obj = {};
+    for(let i=0;i<headers.length;i++){
+      obj[headers[i]] = (parts[i] !== undefined) ? parts[i].trim() : '';
+    }
+    rows.push(obj);
+  }
+  return rows;
+}
+
+function splitCsvLine(line){
+  const cells = [];
+  let cur = '';
+  let inQ = false;
+  for(let i=0;i<line.length;i++){
+    const ch = line[i];
+    if(ch === '"' ){
+      if(inQ && line[i+1] === '"'){ cur += '"'; i++; continue; }
+      inQ = !inQ;
+      continue;
+    }
+    if(ch === ',' && !inQ){ cells.push(cur); cur = ''; continue; }
+    cur += ch;
+  }
+  cells.push(cur);
+  return cells;
+}
+
+function durationToSeconds(s){
+  if(!s) return 0;
+  s = s.toString().trim();
+  // rimuovi spazi e lettere inutili
+  s = s.replace(/[^\d:]/g,'');
+  const parts = s.split(':').filter(x=>x!=='').map(Number);
+  if(parts.length===3) return parts[0]*3600 + parts[1]*60 + parts[2];
+  if(parts.length===2) return parts[0]*60 + parts[1];
+  if(parts.length===1) return parts[0];
+  return 0;
+}
+function secondsToHMS(sec){
+  sec = Math.round(sec);
+  const h = Math.floor(sec/3600); sec %= 3600;
+  const m = Math.floor(sec/60); const s = sec%60;
+  if(h>0) return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+  return `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+}
+
+function sanitize(t){ return (t===undefined||t===null) ? '' : t.toString().trim(); }
+
+function groupByDateLocation(rows){
+  const map = new Map();
+  const order = [];
+  for(const r of rows){
+    // cerca più possibili nomi di colonne
+    const date = sanitize(r['Data'] || r['data'] || r['DATE'] || r['Date'] || '');
+    const location = sanitize(r['Location'] || r['location'] || r['LOCATION'] || r['Luogo'] || '');
+    const key = `${date}||${location}`;
+    if(!map.has(key)){ map.set(key,[]); order.push(key); }
+    map.get(key).push(r);
+  }
+  return {map, order};
+}
+
+function createCard(key, group){
+  const [date, location] = key.split('||');
+  const card = document.createElement('article');
+  card.className = 'day-card';
+
+  const header = document.createElement('div'); header.className = 'day-header';
+  const left = document.createElement('div');
+  const dateEl = document.createElement('div'); dateEl.className='date'; dateEl.textContent = date || '(data)';
+  const locEl = document.createElement('div'); locEl.className='loc'; locEl.textContent = location || '(location)';
+  left.appendChild(dateEl); left.appendChild(locEl);
+
+  const right = document.createElement('div');
+  // calcoli totali
+  const kmSum = group.reduce((acc,row)=>{
+    const v = sanitize(row['Km'] || row['Km '] || row['Km.'] || '');
+    const num = parseFloat(v.replace(',', '.')) || 0;
+    return acc + num;
+  }, 0);
+  const timeSum = group.reduce((acc,row)=>{
+    const t = sanitize(row['Tempo di Guida'] || row['Tempo_di_Guida'] || row['Tempo di guida'] || row['Tempo'] || '');
+    return acc + durationToSeconds(t);
+  }, 0);
+
+  const badgeRow = document.createElement('div'); badgeRow.className='badge-row';
+  const b1 = document.createElement('div'); b1.className='badge'; b1.textContent = `Km totali: ${kmSum.toFixed(1)}`;
+  const b2 = document.createElement('div'); b2.className='badge'; b2.textContent = `Guida: ${secondsToHMS(timeSum)}`;
+  badgeRow.appendChild(b1); badgeRow.appendChild(b2);
+  right.appendChild(badgeRow);
+
+  header.appendChild(left); header.appendChild(right);
+  card.appendChild(header);
+
+  const details = document.createElement('div'); details.className='details';
+  // tabella
+  const table = document.createElement('table');
+  table.innerHTML = `<thead><tr><th>Orario</th><th>Attività</th><th>Itinerario</th><th>Tempo Guida</th><th>Km</th><th>Campeggi / Note</th></tr></thead>`;
+  const tbody = document.createElement('tbody');
+  for(const r of group){
+    const orario = sanitize(r['Orario'] || r['Orario '] || '');
+    const att = sanitize(r['Attività'] || r['Attività '] || r['Attivita'] || '');
+    const itin = sanitize(r['Itinerario'] || r['Itinerario '] || '');
+    const tempo = sanitize(r['Tempo di Guida'] || r['Tempo_di_Guida'] || r['Tempo di guida'] || '');
+    const km = sanitize(r['Km'] || r['Km ']|| r['Km.'] || '');
+    const campeggi = sanitize(r['Campeggi'] || r['Campeggi '] || r['Note'] || '');
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${orario}</td>
+                    <td>${att}</td>
+                    <td>${itin}</td>
+                    <td>${tempo}</td>
+                    <td>${km}</td>
+                    <td>${campeggi ? (campeggi.startsWith('http') ? `<a href="${campeggi}" target="_blank" rel="noopener">link</a>` : campeggi) : ''}</td>`;
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody);
+  details.appendChild(table);
+
+  const totals = document.createElement('div'); totals.className='small'; totals.style.marginTop='8px';
+  totals.innerHTML = `<div>Totale km: <strong>${kmSum.toFixed(1)}</strong> — Tempo guida totale: <strong>${secondsToHMS(timeSum)}</strong></div>`;
+  details.appendChild(totals);
+
+  card.appendChild(details);
+
+  card.addEventListener('click', (e) => {
+    if(e.target.tagName.toLowerCase() === 'a') return;
+    details.classList.toggle('show');
+    // scrollIntoView solo su dispositivi stretti per miglior UX
+    if(window.innerWidth < 900) card.scrollIntoView({behavior:'smooth', block:'center'});
+  });
+
+  return card;
+}
+
+function renderGrid(map, order, filterText){
+  grid.innerHTML = '';
+  for(const key of order){
+    const group = map.get(key);
+    // filtri
+    if(filterText){
+      const allText = group.map(r => Object.values(r).join(' ')).join(' ').toLowerCase();
+      if(!allText.includes(filterText.toLowerCase())) continue;
+    }
+    const [date, location] = key.split('||');
+    if(!date && !location) continue;
+    grid.appendChild(createCard(key, group));
+  }
+}
+
+async function main(){
+  try{
+    const csv = await fetchCsv(PUB_CSV_URL);
+    statusEl.textContent = "Parsing...";
+    const rows = parseCSV(csv);
+    statusEl.textContent = `Righe lette: ${rows.length}`;
+    const {map, order} = groupByDateLocation(rows);
+    renderGrid(map, order, '');
+    statusEl.textContent += " — pronto";
+
+    // ricerca live
+    searchInput.addEventListener('input', (e) => {
+      const v = e.target.value.trim();
+      renderGrid(map, order, v);
+    });
+  } catch(err){
+    console.error(err);
+    statusEl.textContent = "Errore caricamento dati. Controlla il link e che il foglio sia pubblico.";
+    grid.innerHTML = `<div style="color:#fca5a5;">${err.message}</div>`;
+  }
+}
+
+main();
+</script>
+</body>
+</html>
